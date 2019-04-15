@@ -144,9 +144,83 @@ QueryResult res = influx.query(new Query("SELECT * FROM telemetry", DB_DATA));
 ```
 
 However is it really that simple to handle batching properly ?
-What happens if a failure happens between two batches ?
+What happens if a failure occurs between two batches ?
+Well it's very likely that data points will get lost as Flink has no idea that we are actually batching them.
+So let's see how we can handle a stateful sink properly with Flink.
 
 ## Fully resilient implementation - InfluxSinkV3
+
+We want to:
+- Explicitly handle buffered points (leverage Flink's checkpoints)
+- Control batches of data points sent to InfluxDB
+- Retry in case of failure (don't process anymore data until recovery)
+
+As mentioned in the earlier we'll have to use Flink resilient mechanisms, that is managed operator states.
+
+Implement `CheckpointedFunction` with ...
+
+```java
+/**
+ * This method is called when a snapshot for a checkpoint is requested. This acts as a hook to the function to
+ * ensure that all state is exposed by means previously offered through {@link FunctionInitializationContext} when
+ * the Function was initialized, or offered now by {@link FunctionSnapshotContext} itself.
+ *
+ * @param context the context for drawing a snapshot of the operator
+ * @throws Exception
+ */
+void snapshotState(FunctionSnapshotContext context) throws Exception;
+
+/**
+ * This method is called when the parallel function instance is created during distributed
+ * execution. Functions typically set up their state storing data structures in this method.
+ *
+ * @param context the context for initializing the operator
+ * @throws Exception
+ */
+void initializeState(FunctionInitializationContext context) throws Exception;
+```
+
+So we have to buffer points within our sink implementation, let's simply do that with a `List<Point>`:
+
+```java
+private final String descriptorId;
+private transient ListState<Point> checkpointedState;
+
+private final List<Point> bufferedPoints = new ArrayList<>();
+private final int batchSize;
+
+@Override
+public synchronized void invoke(Point point, Context context) {
+    bufferedPoints.add(point);
+    if (bufferedPoints.size() == batchSize) {
+        flushPoints(); // is detailed later, but as the name suggests it will send data points to influx
+    }
+}
+```
+
+Given this inner state and based on the Flink documentation, we can implement `CheckpointedFunction`'s methods
+as follows:
+
+```java
+@Override
+public synchronized void snapshotState(FunctionSnapshotContext context) throws Exception {
+    checkpointedState.clear();
+    for (Point point : bufferedPoints) {
+        checkpointedState.add(point);
+    }
+}
+
+@Override
+public synchronized void initializeState(FunctionInitializationContext context) throws Exception {
+    ListStateDescriptor<Point> descriptor = new ListStateDescriptor<>(descriptorId, TypeInformation.of(Point.class));
+    checkpointedState = context.getOperatorStateStore().getListState(descriptor);
+    if (context.isRestored()) {
+        for (Point point : checkpointedState.get()) {
+            bufferedPoints.add(point);
+        }
+    }
+}
+```
 
 ## Improving usability with a builder - InfluxSinkV4
 
