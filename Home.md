@@ -121,6 +121,31 @@ inefficient for InfluxDB so let's see what we can do about that.
 
 ## Adding batching support - InfluxSinkV2
 
+It turns out that the `influx` client has built-in support for batching !
+So to use it we just need to call `enableBatch` as follows:
+
+```java
+@Override
+public void open(Configuration parameters) {
+    influx = InfluxDBFactory.connect(connUrl, user, password);
+    influx.enableBatch(BatchOptions.DEFAULTS.flushDuration(100)); // flush batch every 100 ms
+}
+```
+
+As for the unit test we need to change it a bit to take into account the batching duration:
+
+```java
+// ... same as before ...
+
+Thread.sleep(150); // before querying influx, wait 100ms for flushDuration + 50ms for safety
+QueryResult res = influx.query(new Query("SELECT * FROM telemetry", DB_DATA));
+
+// ... same as before ...
+```
+
+However is it really that simple to handle batching properly ?
+What happens if a failure happens between two batches ?
+
 ## Fully resilient implementation - InfluxSinkV3
 
 ## Improving usability with a builder - InfluxSinkV4
