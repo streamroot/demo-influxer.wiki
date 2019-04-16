@@ -156,13 +156,15 @@ So let's see how we can handle a stateful sink properly with Flink.
 
 ## Fully resilient implementation - InfluxSinkV3
 
-Now we want to:
+To achieve resiliency we need to have the following mechanisms in place:
 
 1. Explicitly handle buffered points (leverage Flink's checkpoints)
 2. Control batches of data points sent to InfluxDB
 3. Retry in case of failure (don't process anymore data until recovery)
 
-As for `1.`, Flink's documentation mentions managed operator states. This mechanism requires us to implement
+### Explicitly handle buffered points
+
+Flink's documentation mentions managed operator states. This mechanism requires us to implement
 `CheckpointedFunction` in order to leverage Flink's checkpoints and thus being able to snapshot/recover our
 data points that are being buffered and batch sent. 
 
@@ -205,10 +207,11 @@ In this new version our sink main method `invoke` is now simply buffering points
 
 ```java
 @Override
-public synchronized void invoke(Point point, Context context) {
+public void invoke(Point point, Context context) throws Exception {
     bufferedPoints.add(point);
     if (bufferedPoints.size() == batchSize) {
-        // will be detailed just after, but as the name suggests it will send data points to InfluxDB
+        // This will be detailed just after,
+        // but as the name suggests it sends data points to InfluxDB
         batchWrite(bufferedPoints); 
     }
 }
@@ -238,21 +241,29 @@ public void initializeState(FunctionInitializationContext context) throws Except
 }
 ```
 
-Now let's come back to the mysterious `batchWrite(bufferedPoints)` that we skipped in `invoke`'s implementation.
-Our point `2.` is to control batches of data points sent to InfluxDB.
+### Control batches of data points sent to InfluxDB
+
+Since we stopped relying on influx client built-in batching feature, we will have to roll our own.
+Luckily we can leverage `OkHttpClient`, on top of which influx client is built, to achieve batching.
+
+To this end we'll start by defining a custom `InfluxBatchService` as follows:
 
 ```java
+// A helper for http requests
 private static final MediaType MEDIA_TYPE_STRING = MediaType.parse("text/plain");
 
+// Our new batching service
 private transient InfluxBatchService influx;
 
 @Override
 public void open(Configuration parameters) {
+    // Create our batching service here
     influx = makeBatchService(connUrl);
-}
-```
 
-```
+    // ... rest of the method is same as before ...
+}
+
+// Batching service creation using OkHttpClient
 private static InfluxBatchService makeBatchService(String url) {
     return new Retrofit.Builder()
             .baseUrl(url)
@@ -262,6 +273,7 @@ private static InfluxBatchService makeBatchService(String url) {
             .create(InfluxBatchService.class);
 }
 
+// Batching service definition, this is InfluxDB http requests format
 public interface InfluxBatchService {
     String U = "u";
     String P = "p";
@@ -282,7 +294,33 @@ public interface InfluxBatchService {
 }
 ```
 
+Now let's come back to the mysterious `batchWrite(bufferedPoints)` that we skipped earlier in the sink's new `invoke`
+method and let's see how it uses our new `InfluxBatchService`:
 
+```java
+private Response<ResponseBody> batchWrite(Iterable<Point> points) throws IOException {
+    return influx.writePoints(
+                user, password, database,
+                RETENTION_POLICY,
+                TimeUtil.toTimePrecision(TimeUnit.NANOSECONDS),
+                InfluxDB.ConsistencyLevel.ONE.value(),
+                RequestBody.create(
+                        MEDIA_TYPE_STRING,
+                        StreamSupport.stream(points.spliterator(), false)
+                                .map(Point::lineProtocol)
+                                .collect(Collectors.joining("\n"))))
+                .execute();
+}
+```
+
+It simply iterates through the data points and call `lineProtocol` to format them to the InfluxDB protocol
+before the batch POST request.
+
+### Retry in case of failure
+
+The last piece ...
+
+### Putting it all together
 
 Let's summarize ... features we implemented:
 
