@@ -213,6 +213,7 @@ public void invoke(Point point, Context context) throws Exception {
         // This will be detailed just after,
         // but as the name suggests it sends data points to InfluxDB
         batchWrite(bufferedPoints); 
+        bufferedPoints.clear();
     }
 }
 ```
@@ -259,8 +260,6 @@ private transient InfluxBatchService influx;
 public void open(Configuration parameters) {
     // Create our batching service here
     influx = makeBatchService(connUrl);
-
-    // ... rest of the method is same as before ...
 }
 
 // Batching service creation using OkHttpClient
@@ -314,7 +313,65 @@ private Response<ResponseBody> batchWrite(Iterable<Point> points) throws IOExcep
 ```
 
 It simply iterates through the data points and call `lineProtocol` to format them to the InfluxDB protocol
-before the batch POST request.
+before batch sending them with a POST request.
+
+There has been a lot of changes since `InfluxSinkV1` already, but are we done? Not yet!
+With our new batching approach we're flushing data points only when our buffer is full.
+What if we buffer points that are the result of 10-minute windowed aggregation and that our buffer isn't full ?
+Well they won't be flushed until the next 10-minute window ... Not very nice.
+
+So let's add a final piece to our custom batching: a time limit.
+The idea is that we want to flush our buffered point as soon as one of the two following condition is met:
+either the `batchSize` is reached, or `batchFreqMs` has elapsed.
+
+To achieve that 
+
+```java
+private transient ScheduledExecutorService scheduledExec;
+
+@Override
+public void open(Configuration parameters) {
+    influx = makeBatchService(connUrl);
+
+    // 
+    scheduledExec = Executors.newSingleThreadScheduledExecutor();
+    scheduledExec.scheduleAtFixedRate(this::flushPoints, 0, batchFreqMs, TimeUnit.MILLISECONDS);
+}
+
+@Override
+public void close() {
+    boolean isStopped = false;
+    try {
+        isStopped = scheduledExec.awaitTermination(batchFreqMs, TimeUnit.MILLISECONDS);
+    } catch (Throwable e) {
+        // slurp
+    } finally {
+        if(!isStopped) {
+            scheduledExec.shutdownNow();
+        }
+    }
+}
+```
+
+```java
+@Override
+public void invoke(Point point, Context context) {
+    bufferedPoints.add(point);
+    if (bufferedPoints.size() == batchSize) {
+        flushPoints();
+    }
+}
+
+
+private void flushPoints()  {
+    try {
+        batchWrite(bufferedPoints); // May throw IOException ...
+        bufferedPoints.clear();
+    } catch (IOException e) {
+        LOG.error("We will handle that correctly in the next section ...");
+    }
+}
+```
 
 ### Retry in case of failure
 
