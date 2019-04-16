@@ -150,14 +150,17 @@ So let's see how we can handle a stateful sink properly with Flink.
 
 ## Fully resilient implementation - InfluxSinkV3
 
-We want to:
-- Explicitly handle buffered points (leverage Flink's checkpoints)
-- Control batches of data points sent to InfluxDB
-- Retry in case of failure (don't process anymore data until recovery)
+Now we want to:
 
-As mentioned in the earlier we'll have to use Flink resilient mechanisms, that is managed operator states.
+1. Explicitly handle buffered points (leverage Flink's checkpoints)
+2. Control batches of data points sent to InfluxDB
+3. Retry in case of failure (don't process anymore data until recovery)
 
-Implement `CheckpointedFunction` with ...
+As for `1.`, Flink's documentation mentions managed operator states. This mechanism requires us to implement
+`CheckpointedFunction` in order to leverage Flink's checkpoints and thus being able to snapshot/recover our
+data points that are being buffered and batch sent. 
+
+Here are the two new methods of interest that we will have to implement:
 
 ```java
 /**
@@ -183,20 +186,28 @@ void initializeState(FunctionInitializationContext context) throws Exception;
 So we have to buffer points within our sink implementation, let's simply do that with a `List<Point>`:
 
 ```java
-private final String descriptorId;
-private transient ListState<Point> checkpointedState;
-
+// Let's buffer data points ourselves now (instead of relying on the influx client built-in mechanism)
 private final List<Point> bufferedPoints = new ArrayList<>();
 private final int batchSize;
 
+// Let's also add an internal checkpointedState that will be used by Flink
+private transient ListState<Point> checkpointedState;
+private final String descriptorId;
+```
+
+With this new version our sink main method `invoke` is now simply buffering points, up to `batchSize`:
+
+```java
 @Override
 public synchronized void invoke(Point point, Context context) {
     bufferedPoints.add(point);
     if (bufferedPoints.size() == batchSize) {
-        flushPoints(); // is detailed later, but as the name suggests it will send data points to influx
+        flushPoints(); // will be detailed just after, but as the name suggests it will send data points to InfluxDB
     }
 }
 ```
+
+Regarding ...
 
 Given this inner state and based on the Flink documentation, we can implement `CheckpointedFunction`'s methods
 as follows:
@@ -221,6 +232,8 @@ public synchronized void initializeState(FunctionInitializationContext context) 
     }
 }
 ```
+
+As for `2.`,
 
 ## Improving usability with a builder - InfluxSinkV4
 
