@@ -143,6 +143,12 @@ QueryResult res = influx.query(new Query("SELECT * FROM telemetry", DB_DATA));
 // ... same as before ...
 ```
 
+You can test it with:
+
+```sh
+mvn clean test -Dtest=InfluxSinkV2Test
+```
+
 However is it really that simple to handle batching properly ?
 What happens if a failure occurs between two batches ?
 Well it's very likely that data points will get lost as Flink has no idea that we are actually batching them.
@@ -195,26 +201,25 @@ private transient ListState<Point> checkpointedState;
 private final String descriptorId;
 ```
 
-With this new version our sink main method `invoke` is now simply buffering points, up to `batchSize`:
+In this new version our sink main method `invoke` is now simply buffering points up to `batchSize`:
 
 ```java
 @Override
 public synchronized void invoke(Point point, Context context) {
     bufferedPoints.add(point);
     if (bufferedPoints.size() == batchSize) {
-        flushPoints(); // will be detailed just after, but as the name suggests it will send data points to InfluxDB
+        // will be detailed just after, but as the name suggests it will send data points to InfluxDB
+        batchWrite(bufferedPoints); 
     }
 }
 ```
 
-Regarding ...
-
-Given this inner state and based on the Flink documentation, we can implement `CheckpointedFunction`'s methods
-as follows:
+Let's implement `snapshotState(...)` and `initializeState(...)` to respectively backup and restore `bufferedPoints`
+through `checkpointedState`:
 
 ```java
 @Override
-public synchronized void snapshotState(FunctionSnapshotContext context) throws Exception {
+public void snapshotState(FunctionSnapshotContext context) throws Exception {
     checkpointedState.clear();
     for (Point point : bufferedPoints) {
         checkpointedState.add(point);
@@ -222,7 +227,7 @@ public synchronized void snapshotState(FunctionSnapshotContext context) throws E
 }
 
 @Override
-public synchronized void initializeState(FunctionInitializationContext context) throws Exception {
+public void initializeState(FunctionInitializationContext context) throws Exception {
     ListStateDescriptor<Point> descriptor = new ListStateDescriptor<>(descriptorId, TypeInformation.of(Point.class));
     checkpointedState = context.getOperatorStateStore().getListState(descriptor);
     if (context.isRestored()) {
@@ -233,7 +238,55 @@ public synchronized void initializeState(FunctionInitializationContext context) 
 }
 ```
 
-As for `2.`,
+Now let's come back to the mysterious `batchWrite(bufferedPoints)` that we skipped in `invoke`'s implementation.
+Our point `2.` is to control batches of data points sent to InfluxDB.
+
+```java
+private static final MediaType MEDIA_TYPE_STRING = MediaType.parse("text/plain");
+
+private transient InfluxBatchService influx;
+
+@Override
+public void open(Configuration parameters) {
+    influx = makeBatchService(connUrl);
+}
+```
+
+```
+private static InfluxBatchService makeBatchService(String url) {
+    return new Retrofit.Builder()
+            .baseUrl(url)
+            .client(new OkHttpClient.Builder().build())
+            .addConverterFactory(MoshiConverterFactory.create())
+            .build()
+            .create(InfluxBatchService.class);
+}
+
+public interface InfluxBatchService {
+    String U = "u";
+    String P = "p";
+    String DB = "db";
+    String RP = "rp";
+    String PRECISION = "precision";
+    String CONSISTENCY = "consistency";
+
+    @POST("/write")
+    Call<ResponseBody> writePoints(
+            @Query(U) String username,
+            @Query(P) String password,
+            @Query(DB) String database,
+            @Query(RP) String retentionPolicy,
+            @Query(PRECISION) String precision,
+            @Query(CONSISTENCY) String consistency,
+            @Body RequestBody batchPoints);
+}
+```
+
+
+
+Let's summarize ... features we implemented:
+
+- Backup and restore state with `bufferedPoints` / `checkpointedState`
 
 ## Improving usability with a builder - InfluxSinkV4
 
