@@ -324,7 +324,8 @@ So let's add a final piece to our custom batching: a time limit.
 The idea is that we want to flush our buffered point as soon as one of the two following condition is met:
 either the `batchSize` is reached, or `batchFreqMs` has elapsed.
 
-To achieve that 
+To achieve that we can make use of a `SingleThreadScheduledExecutor` that will regularly flush the buffered points.
+In order to make sure that everything is thread-safe we can simply add `synchronized` to all methods interacting with `bufferedPoints`.
 
 ```java
 private transient ScheduledExecutorService scheduledExec;
@@ -355,15 +356,14 @@ public void close() {
 
 ```java
 @Override
-public void invoke(Point point, Context context) {
+public synchronized void invoke(Point point, Context context) {
     bufferedPoints.add(point);
     if (bufferedPoints.size() == batchSize) {
         flushPoints();
     }
 }
 
-
-private void flushPoints()  {
+private synchronized void flushPoints()  {
     try {
         batchWrite(bufferedPoints); // May throw IOException ...
         bufferedPoints.clear();
