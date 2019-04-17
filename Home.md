@@ -477,9 +477,100 @@ And at last we're all done! For completeness sake here is final version of `Infl
 Let's summarize all features we implemented:
 
 - Backup and restore state with `bufferedPoints` / `checkpointedState`
--
+- Custom `InfluxBatchService` with configurable flushing of `batchSize` / `batchFreqMs`
+- Errors handling and retries with `Failsafe`
 
-All our shinny features look good, 
+Our shinny features look good and all, now ideally we'd like to verify them with some unit tests.
+At least let's check that our retry mechanism is working well.
+
+For that we'll used a library called `TcpCrusher` that can simulate a network failure.
+Let's modify our tests setup and proxy connections to our local InfluxDB through a `TcpCrusher` so that
+we can stop and restart tcp traffic at will.
+
+```java
+@BeforeClass
+public static void setup() throws Exception {
+    influx = makeInfluxConn();
+    initInflux(influx);
+
+    reactor = new NioReactor(10); // tick im ms
+    tcpCrusher = TcpCrusherBuilder.builder()
+            .withReactor(reactor)
+            .withBindAddress("localhost", PROXIED_PORT)
+            .withConnectAddress("localhost", INFLUX_PORT)
+            .buildAndOpen();
+}
+```
+
+Our new resilency tests looks like that:
+
+```java
+@Test
+public void testResilience() throws Exception {
+    // Now connect to InfluxDB through the TcpCrusher proxy
+    InfluxSinkV3 sink = new InfluxSinkV3("http://localhost:" + PROXIED_PORT, USER, PASSWORD, DB_DATA);
+    sink.open(null);
+
+    // stop proxying to influx
+    tcpCrusher.freeze();
+
+    // try writing point
+    Instant now = Instant.now();
+    sink.invoke(Point.measurement("monitoring")
+            .time(now.toEpochMilli(), TimeUnit.MILLISECONDS)
+            .addField("warnings", 12)
+            .tag("datacenter", "abc")
+            .build(), null);
+    Thread.sleep(150); // wait for batch to complete (a bit more than batchFreqMs)
+
+    // simulate influx/network failure
+    tcpCrusher.close();
+    Thread.sleep(300);
+    tcpCrusher.open();
+
+    Thread.sleep(200); // wait for retry to complete (a bit more than batchFreqMs + retryFreqMs)
+    QueryResult res = influx.query(new Query("SELECT * FROM monitoring", DB_DATA));
+    QueryResult.Series series = res.getResults()
+            .get(0)
+            .getSeries()
+            .stream()
+            .filter(s -> s.getName().equals("monitoring"))
+            .findFirst()
+            .orElseThrow(() -> new AssertionError("No monitoring series"));
+
+    Map<String, Object> data = zip(series.getColumns(), series.getValues().get(0));
+
+    assertEquals("abc", data.get("datacenter"));
+    assertEquals(12.0, data.get("warnings"));
+    assertEquals(now, Instant.parse((String) data.get("time")));
+
+    sink.close();
+}
+```
+
+```sh
+mvn clean test -Dtest=InfluxSinkV3Test
+```
+
+```
+[INFO] Running io.streamroot.InfluxSinkV3Test
+18:36:19,286 INFO  org.netcrusher.tcp.TcpCrusher                                 - TcpCrusher <localhost/127.0.0.1:8085>-<localhost/127.0.0.1:8086> is open
+18:36:19,784 INFO  org.netcrusher.tcp.TcpCrusher                                 - TcpCrusher <localhost/127.0.0.1:8085>-<localhost/127.0.0.1:8086> is closed
+18:36:19,811 WARN  io.streamroot.InfluxSinkV3                                    - Retrying batch (1)
+18:36:19,840 WARN  io.streamroot.InfluxSinkV3                                    - Retrying batch (2)
+18:36:19,869 WARN  io.streamroot.InfluxSinkV3                                    - Retrying batch (3)
+18:36:19,902 WARN  io.streamroot.InfluxSinkV3                                    - Retrying batch (4)
+18:36:19,934 WARN  io.streamroot.InfluxSinkV3                                    - Retrying batch (5)
+18:36:19,966 WARN  io.streamroot.InfluxSinkV3                                    - Retrying batch (6)
+18:36:19,994 WARN  io.streamroot.InfluxSinkV3                                    - Retrying batch (7)
+18:36:20,024 WARN  io.streamroot.InfluxSinkV3                                    - Retrying batch (8)
+18:36:20,054 WARN  io.streamroot.InfluxSinkV3                                    - Retrying batch (9)
+18:36:20,081 WARN  io.streamroot.InfluxSinkV3                                    - Retrying batch (10)
+18:36:20,085 INFO  org.netcrusher.tcp.TcpCrusher                                 - TcpCrusher <localhost/127.0.0.1:8085>-<localhost/127.0.0.1:8086> is open
+18:36:20,110 WARN  io.streamroot.InfluxSinkV3                                    - Retrying batch (11)
+18:36:20,199 INFO  io.streamroot.InfluxSinkV3                                    - Batch successfully recovered
+18:36:20,431 INFO  org.netcrusher.tcp.TcpCrusher                                 - TcpCrusher <localhost/127.0.0.1:8085>-<localhost/127.0.0.1:8086> is closed
+```
 
 ## Improving usability with a builder - InfluxSinkV4
 
