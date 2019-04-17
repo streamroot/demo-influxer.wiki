@@ -374,11 +374,13 @@ And now `flushPoints()` is responsible for triggering `batchWrite(bufferedPoints
 
 ```java
 private synchronized void flushPoints()  {
-    try {
-        batchWrite(bufferedPoints); // May throw IOException ...
-        bufferedPoints.clear();
-    } catch (IOException e) {
-        LOG.error("We will handle that correctly in the next section ...");
+    if (bufferedPoints.size() > 0) {
+        try {
+            batchWrite(bufferedPoints); // May throw IOException ...
+            bufferedPoints.clear();
+        } catch (IOException e) {
+            LOG.error("We will handle that correctly in the next section ...");
+        }
     }
 }
 ```
