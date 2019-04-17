@@ -334,11 +334,15 @@ private transient ScheduledExecutorService scheduledExec;
 public void open(Configuration parameters) {
     influx = makeBatchService(connUrl);
 
-    // 
+    // Simple flushPoints at batchFreqMs interval
     scheduledExec = Executors.newSingleThreadScheduledExecutor();
     scheduledExec.scheduleAtFixedRate(this::flushPoints, 0, batchFreqMs, TimeUnit.MILLISECONDS);
 }
+```
 
+Let's not forget to cleanup the scheduled executor when the sink is being stopped:
+
+```java
 @Override
 public void close() {
     boolean isStopped = false;
@@ -354,15 +358,21 @@ public void close() {
 }
 ```
 
+With this new mechanism, `invoke` will also have to make use of `flushPoints()`:
+
 ```java
 @Override
 public synchronized void invoke(Point point, Context context) {
     bufferedPoints.add(point);
     if (bufferedPoints.size() == batchSize) {
-        flushPoints();
+        flushPoints(); // delegates flushing
     }
 }
+```
 
+And now `flushPoints()` is responsible for triggering `batchWrite(bufferedPoints)` and clearing the buffer:
+
+```java
 private synchronized void flushPoints()  {
     try {
         batchWrite(bufferedPoints); // May throw IOException ...
@@ -372,6 +382,10 @@ private synchronized void flushPoints()  {
     }
 }
 ```
+
+Finally we have a complete batching mechanism in place. But as you can see from the last line of `flushPoints()`,
+we're not doing much if an exceptions occurs... This brings us to our last feature, 
+that is proper error handling and retries.
 
 ### Retry in case of failure
 
