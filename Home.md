@@ -91,6 +91,7 @@ public void testWritingData() {
     // check that the data point is existing and correct
     assertEquals("Paris", data.get("location"));
     assertEquals(42.0, data.get("temperature"));
+
     sink.close();
 }
 ```
@@ -578,6 +579,10 @@ The test should pass and we can see in the output that it has been retrying many
 
 ## Improving usability with a builder - InfluxSinkV4
 
+We ended up with a lot of parameter fo our `InfluxSink` which make it a bit cumbersome to use.
+A simple solution for that is to use a builder to setup all parameters in a clean and fluent fashion.
+Let's see it in action:
+
 ```java
 public static class Builder implements Serializable {
     private String descriptorId;
@@ -596,7 +601,7 @@ public static class Builder implements Serializable {
         return this;
     }
 
-    // Similar method returning this and setting all fields
+    // Similar methods returning this and setting some field
 
     public InfluxSinkV4 build() {
         return new InfluxSinkV4(this);
