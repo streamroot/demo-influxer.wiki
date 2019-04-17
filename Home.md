@@ -349,7 +349,7 @@ public void close() {
     try {
         isStopped = scheduledExec.awaitTermination(batchFreqMs, TimeUnit.MILLISECONDS);
     } catch (Throwable e) {
-        // slurp
+        // slurp timeout
     } finally {
         if(!isStopped) {
             scheduledExec.shutdownNow();
@@ -474,7 +474,7 @@ And at last we're all done! For completeness sake here is final version of `Infl
 
 ### Testing resiliency
 
-Let's summarize all features we implemented:
+Let's summarize all the features we implemented:
 
 - Backup and restore state with `bufferedPoints` / `checkpointedState`
 - Custom `InfluxBatchService` with configurable flushing of `batchSize` / `batchFreqMs`
@@ -485,7 +485,7 @@ At least let's check that our retry mechanism is working well.
 
 For that we'll used a library called `TcpCrusher` that can simulate a network failure.
 Let's modify our tests setup and proxy connections to our local InfluxDB through a `TcpCrusher` so that
-we can stop and restart tcp traffic at will.
+we can stop and restart TCP traffic at will.
 
 ```java
 @BeforeClass
@@ -502,7 +502,7 @@ public static void setup() throws Exception {
 }
 ```
 
-Our new resilency tests looks like that:
+Our new resiliency tests looks like that:
 
 ```java
 @Test
@@ -548,28 +548,32 @@ public void testResilience() throws Exception {
 }
 ```
 
+Again assuming that you have `docker-compose` running, run this test with:
+
 ```sh
 mvn clean test -Dtest=InfluxSinkV3Test
 ```
 
+The test should pass and we can see in the output that it has been retrying many times before successfully recovering the current batch:
+
 ```
 [INFO] Running io.streamroot.InfluxSinkV3Test
-18:36:19,286 INFO  org.netcrusher.tcp.TcpCrusher                                 - TcpCrusher <localhost/127.0.0.1:8085>-<localhost/127.0.0.1:8086> is open
-18:36:19,784 INFO  org.netcrusher.tcp.TcpCrusher                                 - TcpCrusher <localhost/127.0.0.1:8085>-<localhost/127.0.0.1:8086> is closed
-18:36:19,811 WARN  io.streamroot.InfluxSinkV3                                    - Retrying batch (1)
-18:36:19,840 WARN  io.streamroot.InfluxSinkV3                                    - Retrying batch (2)
-18:36:19,869 WARN  io.streamroot.InfluxSinkV3                                    - Retrying batch (3)
-18:36:19,902 WARN  io.streamroot.InfluxSinkV3                                    - Retrying batch (4)
-18:36:19,934 WARN  io.streamroot.InfluxSinkV3                                    - Retrying batch (5)
-18:36:19,966 WARN  io.streamroot.InfluxSinkV3                                    - Retrying batch (6)
-18:36:19,994 WARN  io.streamroot.InfluxSinkV3                                    - Retrying batch (7)
-18:36:20,024 WARN  io.streamroot.InfluxSinkV3                                    - Retrying batch (8)
-18:36:20,054 WARN  io.streamroot.InfluxSinkV3                                    - Retrying batch (9)
-18:36:20,081 WARN  io.streamroot.InfluxSinkV3                                    - Retrying batch (10)
-18:36:20,085 INFO  org.netcrusher.tcp.TcpCrusher                                 - TcpCrusher <localhost/127.0.0.1:8085>-<localhost/127.0.0.1:8086> is open
-18:36:20,110 WARN  io.streamroot.InfluxSinkV3                                    - Retrying batch (11)
-18:36:20,199 INFO  io.streamroot.InfluxSinkV3                                    - Batch successfully recovered
-18:36:20,431 INFO  org.netcrusher.tcp.TcpCrusher                                 - TcpCrusher <localhost/127.0.0.1:8085>-<localhost/127.0.0.1:8086> is closed
+18:36:19,286 INFO  org.netcrusher.tcp.TcpCrusher   - TcpCrusher <localhost/127.0.0.1:8085>-<localhost/127.0.0.1:8086> is open
+18:36:19,784 INFO  org.netcrusher.tcp.TcpCrusher   - TcpCrusher <localhost/127.0.0.1:8085>-<localhost/127.0.0.1:8086> is closed
+18:36:19,811 WARN  io.streamroot.InfluxSinkV3      - Retrying batch (1)
+18:36:19,840 WARN  io.streamroot.InfluxSinkV3      - Retrying batch (2)
+18:36:19,869 WARN  io.streamroot.InfluxSinkV3      - Retrying batch (3)
+18:36:19,902 WARN  io.streamroot.InfluxSinkV3      - Retrying batch (4)
+18:36:19,934 WARN  io.streamroot.InfluxSinkV3      - Retrying batch (5)
+18:36:19,966 WARN  io.streamroot.InfluxSinkV3      - Retrying batch (6)
+18:36:19,994 WARN  io.streamroot.InfluxSinkV3      - Retrying batch (7)
+18:36:20,024 WARN  io.streamroot.InfluxSinkV3      - Retrying batch (8)
+18:36:20,054 WARN  io.streamroot.InfluxSinkV3      - Retrying batch (9)
+18:36:20,081 WARN  io.streamroot.InfluxSinkV3      - Retrying batch (10)
+18:36:20,085 INFO  org.netcrusher.tcp.TcpCrusher   - TcpCrusher <localhost/127.0.0.1:8085>-<localhost/127.0.0.1:8086> is open
+18:36:20,110 WARN  io.streamroot.InfluxSinkV3      - Retrying batch (11)
+18:36:20,199 INFO  io.streamroot.InfluxSinkV3      - Batch successfully recovered
+18:36:20,431 INFO  org.netcrusher.tcp.TcpCrusher   - TcpCrusher <localhost/127.0.0.1:8085>-<localhost/127.0.0.1:8086> is closed
 ```
 
 ## Improving usability with a builder - InfluxSinkV4
