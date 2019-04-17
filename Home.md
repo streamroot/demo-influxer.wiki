@@ -463,12 +463,16 @@ private CheckedSupplier<Response<ResponseBody>> batchWrite(Iterable<Point> point
 }
 ```
 
-
 ### Putting it all together
 
 Let's summarize ... features we implemented:
 
 - Backup and restore state with `bufferedPoints` / `checkpointedState`
 
+### Testing resiliency
+
 ## Improving usability with a builder - InfluxSinkV4
 
+Explain builder pattern
+
+Explain the demo job
