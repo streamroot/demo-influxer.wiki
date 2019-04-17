@@ -383,13 +383,84 @@ private synchronized void flushPoints()  {
 }
 ```
 
-Finally we have a complete batching mechanism in place. But as you can see from the last line of `flushPoints()`,
-we're not doing much if an exceptions occurs... This brings us to our last feature, 
+Finally we have a complete batching mechanism in place! But as you can see from the last line of `flushPoints()`,
+we're not doing much when an exceptions occurs... This brings us to our last feature, 
 that is proper error handling and retries.
 
 ### Retry in case of failure
 
-The last piece ...
+The last piece of this `InfluxSinkV3` is the retry mechanism that will make use of the `failsafe` library.
+What we want is to stop processing when an InfluxDB related error occurs, and have a retry policy to help recovering
+the situation.
+
+Let's define a retry policy that will just keep on retrying sending the current batch of data 
+every `retryFreqMs`:
+
+```java
+private transient RetryPolicy<Response<ResponseBody>> retryPolicy;
+private final int retryFreqMs;
+private final AtomicLong retrying = new AtomicLong(0);
+
+@Override
+public void open(Configuration parameters) {
+    // ... same as before ...
+
+    retryPolicy = new RetryPolicy<Response<ResponseBody>>()
+            .withMaxRetries(-1) // inifinite retries
+            .handle(IOException.class)
+            .handleResultIf((Response<ResponseBody> r) -> {
+                if (!r.isSuccessful()) {
+                    String errMessage = "";
+                    try (ResponseBody errorBody = r.errorBody()) {
+                        if (null != errorBody) errMessage = errorBody.string();
+                    } catch (IOException e) {
+                        LOG.error("Couldn't read response errorBody: ", e.getMessage());
+                    }
+                    LOG.error("Error {} from Influx: {}", r.code(), errMessage);
+                    return true; // will retry
+                } else {
+                    return false; // don't retry
+                }
+            })
+            .withDelay(Duration.ofMillis(retryFreqMs));
+}
+```
+
+```java
+private synchronized void flushPoints()  {
+    if (bufferedPoints.size() > 0) {
+        retrying.getAndSet(0);
+        Failsafe.with(retryPolicy).get(batchWrite(bufferedPoints));
+        if (retrying.get() > 1) {
+            LOG.info("Batch successfully recovered");
+        }
+        bufferedPoints.clear();
+    }
+}
+```
+
+```java
+private CheckedSupplier<Response<ResponseBody>> batchWrite(Iterable<Point> points) {
+    return () -> {
+        long retryNb = retrying.getAndIncrement();
+        if (retryNb > 0) {
+            LOG.warn("Retrying batch (" + retryNb + ")");
+        }
+        return influx.writePoints(
+                user, password, database,
+                RETENTION_POLICY,
+                TimeUtil.toTimePrecision(TimeUnit.NANOSECONDS),
+                InfluxDB.ConsistencyLevel.ONE.value(),
+                RequestBody.create(
+                        MEDIA_TYPE_STRING,
+                        StreamSupport.stream(points.spliterator(), false)
+                                .map(Point::lineProtocol)
+                                .collect(Collectors.joining("\n"))))
+                .execute();
+    };
+}
+```
+
 
 ### Putting it all together
 
