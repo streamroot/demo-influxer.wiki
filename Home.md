@@ -391,7 +391,7 @@ that is proper error handling and retries.
 
 ### Retry in case of failure
 
-The last piece of this `InfluxSinkV3` is the retry mechanism that will make use of the `failsafe` library.
+The last piece of this `InfluxSinkV3` is the retry mechanism that will make use of the `Failsafe` library.
 What we want is to stop processing when an InfluxDB related error occurs, and have a retry policy to help recovering
 the situation.
 
@@ -428,13 +428,14 @@ public void open(Configuration parameters) {
 }
 ```
 
-Note that now the potential `batchWrite(bufferedPoints)` exceptions ar handled by...
+Now we wrap our call to `batchWrite(bufferedPoints)` with a `Failsafe.with(retryPolicy)` call.
+It will handle `IOException`s and errors returned by InfluxDB and retry infinitely.
 
 ```java
 private synchronized void flushPoints()  {
     if (bufferedPoints.size() > 0) {
         retrying.getAndSet(0);
-        Failsafe.with(retryPolicy).get(batchWrite(bufferedPoints));
+        Failsafe.with(retryPolicy).get(batchWrite(bufferedPoints)); // blocks until success
         if (retrying.get() > 1) {
             LOG.info("Batch successfully recovered");
         }
@@ -443,8 +444,12 @@ private synchronized void flushPoints()  {
 }
 ```
 
+Last but not least, let's modify `batchWrite(...)` so that it can be used from `Failsafe`.
+Let's also keep track of the number of retries.
+
 ```java
 private CheckedSupplier<Response<ResponseBody>> batchWrite(Iterable<Point> points) {
+    // Wraps the call to influx.writePoints(...) in a CheckedSupplier for Failsafe
     return () -> {
         long retryNb = retrying.getAndIncrement();
         if (retryNb > 0) {
@@ -465,13 +470,16 @@ private CheckedSupplier<Response<ResponseBody>> batchWrite(Iterable<Point> point
 }
 ```
 
-### Putting it all together
-
-Let's summarize ... features we implemented:
-
-- Backup and restore state with `bufferedPoints` / `checkpointedState`
+And at last we're all done! For completeness sake here is final version of `InfluxSinkV3`.
 
 ### Testing resiliency
+
+Let's summarize all features we implemented:
+
+- Backup and restore state with `bufferedPoints` / `checkpointedState`
+-
+
+All our shinny features look good, 
 
 ## Improving usability with a builder - InfluxSinkV4
 
