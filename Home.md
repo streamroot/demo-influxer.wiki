@@ -396,7 +396,7 @@ What we want is to stop processing when an InfluxDB related error occurs, and ha
 the situation.
 
 Let's define a retry policy that will just keep on retrying sending the current batch of data 
-every `retryFreqMs`:
+at regular intervals:
 
 ```java
 private transient RetryPolicy<Response<ResponseBody>> retryPolicy;
@@ -427,6 +427,8 @@ public void open(Configuration parameters) {
             .withDelay(Duration.ofMillis(retryFreqMs));
 }
 ```
+
+Note that now the potential `batchWrite(bufferedPoints)` exceptions ar handled by...
 
 ```java
 private synchronized void flushPoints()  {
