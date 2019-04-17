@@ -578,6 +578,47 @@ The test should pass and we can see in the output that it has been retrying many
 
 ## Improving usability with a builder - InfluxSinkV4
 
-Explain builder pattern
+```java
+public static class Builder implements Serializable {
+    private String descriptorId;
+    private String connUrl;
+    private String user;
+    private String password;
+    private String database;
+    private int batchSize;
+    private int batchFreqMs;
+    private int retryFreqMs;
+
+    private Builder() {}
+
+    public Builder connUrl(String connUrl) {
+        this.connUrl = connUrl;
+        return this;
+    }
+
+    // Similar method returning this and setting all fields
+
+    public InfluxSinkV4 build() {
+        return new InfluxSinkV4(this);
+    }
+}
+
+// Factory method for the Builder
+public static Builder builder() {
+    return new Builder();
+}
+
+// Now InfluxSinkV4 contructor is private and uses a Builder
+private InfluxSinkV4(Builder b) {
+    this.connUrl = b.connUrl;
+    this.user = b.user;
+    this.password = b.password;
+    this.database = b.database;
+    this.descriptorId = b.descriptorId;
+    this.batchSize = b.batchSize;
+    this.batchFreqMs = b.batchFreqMs;
+    this.retryFreqMs = b.retryFreqMs;
+}
+```
 
 Explain the demo job
