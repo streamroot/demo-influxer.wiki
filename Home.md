@@ -16,7 +16,7 @@ Detail code organisation (available on github, maven deps, testable with local d
 
 ## Basic implementation - InfluxSinkV1
 
-First of all let's write a simple implementation of a sink writing data point to InfluxDB.
+First of all let's write a simple implementation of a sink writing data points to InfluxDB.
 
 ```java
 public class InfluxSinkV1 extends RichSinkFunction<Point> {
@@ -56,9 +56,9 @@ public class InfluxSinkV1 extends RichSinkFunction<Point> {
 
 A sink class must implement `SinkFunction<IN>`, however here we choose to extend `RichSinkFunction<IN>`,
 the reason is that the rich version provides a `public void open(...)` method that can be used to initialize
-any kind of complex/non-serializable state. In this case the transient `InfluxDB` client is not `Serializable` which is why we have to create it through this `open` method.
+any kind of complex/non-serializable state. In this case the transient `InfluxDB` client is not `Serializable` which is why we have to create it through this `open(...)` method.
 
-The main sink method `invoke` is quite simple, it takes a `Point` and uses `influx` client to send it.
+The main sink method `invoke(...)` is quite simple, it takes a `Point` and uses `influx` client to send it.
 
 Let's check that everything is alright with a quick unit test:
 
@@ -117,13 +117,13 @@ mvn clean test -Dtest=InfluxSinkV1Test
 [INFO] ------------------------------------------------------------------------
 ```
 
-Everything looks good! However there's an issue, writing data points one by one, at each call of `invoke`, is quite
-inefficient for InfluxDB so let's see what we can do about that.
+Everything looks good! However there's an issue, writing data points one by one, everytime that `invoke(...)`
+is called, is quite inefficient for InfluxDB so let's see what we can do about that.
 
 ## Adding batching support - InfluxSinkV2
 
 It turns out that the `influx` client has built-in support for batching !
-So to use it we just need to call `enableBatch` as follows:
+To use it all we need to do is to call `enableBatch(...)` as follows:
 
 ```java
 @Override
@@ -152,7 +152,7 @@ mvn clean test -Dtest=InfluxSinkV2Test
 
 However is it really that simple to handle batching properly ?
 What happens if a failure occurs between two batches ?
-Well it's very likely that data points will get lost as Flink has no idea that we are actually batching them.
+Well it's very likely that data points being buffered will get lost as Flink has no idea that we are buffering them.
 So let's see how we can handle a stateful sink properly with Flink.
 
 ## Fully resilient implementation - InfluxSinkV3
@@ -161,15 +161,15 @@ To achieve resiliency we need to have the following mechanisms in place:
 
 1. Explicitly handle buffered points (leverage Flink's checkpoints)
 2. Control batches of data points sent to InfluxDB
-3. Retry in case of failure (don't process anymore data until recovery)
+3. Retry in case of failure (stop processing until recovery succeeds)
 
 ### Explicitly handle buffered points
 
-Flink's documentation mentions managed operator states. This mechanism requires us to implement
-`CheckpointedFunction` in order to leverage Flink's checkpoints and thus being able to snapshot/recover our
-data points that are being buffered and batch sent. 
+Flink's documentation mentions managed operator states for handling this situation.
+This mechanism requires us to implement `CheckpointedFunction` to leverage Flink's checkpoints 
+and thus being able to snapshot/recover the data points that are being buffered and batch sent. 
 
-Here are the two new methods of interest that we will have to implement:
+Here are the two new methods that we will have to implement:
 
 ```java
 /**
@@ -192,7 +192,7 @@ void snapshotState(FunctionSnapshotContext context) throws Exception;
 void initializeState(FunctionInitializationContext context) throws Exception;
 ```
 
-So we have to buffer points within our sink implementation, let's simply do that with a `List<Point>`:
+So we have to buffer points within our sink implementation, let's do that with a simple `List<Point>`:
 
 ```java
 // Let's buffer data points ourselves now (instead of relying on the influx client built-in mechanism)
@@ -204,7 +204,7 @@ private transient ListState<Point> checkpointedState;
 private final String descriptorId;
 ```
 
-In this new version our sink main method `invoke` is now simply buffering points up to `batchSize`:
+In this new version our sink's main method `invoke(...)` is now simply buffering points up to `batchSize`:
 
 ```java
 @Override
@@ -273,7 +273,7 @@ private static InfluxBatchService makeBatchService(String url) {
             .create(InfluxBatchService.class);
 }
 
-// Batching service definition, this is InfluxDB http requests format
+// Batching service definition, this is the InfluxDB http requests format
 public interface InfluxBatchService {
     String U = "u";
     String P = "p";
@@ -294,7 +294,7 @@ public interface InfluxBatchService {
 }
 ```
 
-Now let's come back to the mysterious `batchWrite(bufferedPoints)` that we skipped earlier in the sink's new `invoke`
+Now let's come back to the mysterious `batchWrite(bufferedPoints)` that we skipped earlier in the new `invoke(...)`
 method and let's see how it uses our new `InfluxBatchService`:
 
 ```java
@@ -313,15 +313,15 @@ private Response<ResponseBody> batchWrite(Iterable<Point> points) throws IOExcep
 }
 ```
 
-It simply iterates through the data points and call `lineProtocol` to format them to the InfluxDB protocol
+It simply iterates through data points and call `lineProtocol` to format them to the InfluxDB protocol
 before batch sending them with a POST request.
 
 There has been a lot of changes since `InfluxSinkV1` already, but are we done? Not yet!
 With our new batching approach we're flushing data points only when our buffer is full.
-What if we buffer points that are the result of 10-minute windowed aggregation and that our buffer isn't full ?
+What if we buffer points that are the result of 10-minute windowed aggregations and that our buffer isn't full ?
 Well they won't be flushed until the next 10-minute window ... Not very nice.
 
-So let's add a final piece to our custom batching: a time limit.
+So let's add a final piece to our custom batching implementation: a time limit.
 The idea is that we want to flush our buffered point as soon as one of the two following condition is met:
 either the `batchSize` is reached, or `batchFreqMs` has elapsed.
 
@@ -359,7 +359,7 @@ public void close() {
 }
 ```
 
-With this new mechanism, `invoke` will also have to make use of `flushPoints()`:
+With this new mechanism, `invoke(...)` will also have to make use of `flushPoints()`:
 
 ```java
 @Override
@@ -386,8 +386,8 @@ private synchronized void flushPoints()  {
 }
 ```
 
-Finally we have a complete batching mechanism in place! But as you can see from the last line of `flushPoints()`,
-we're not doing much when an exceptions occurs... This brings us to our last feature, 
+Finally we have a complete batching mechanism in place! But as you can see from the last line in `flushPoints()`,
+we're not doing much when an exception occurs... This brings us to our last feature, 
 that is proper error handling and retries.
 
 ### Retry in case of failure
@@ -396,7 +396,7 @@ The last piece of this `InfluxSinkV3` is the retry mechanism that will make use 
 What we want is to stop processing when an InfluxDB related error occurs, and have a retry policy to help recovering
 the situation.
 
-Let's define a retry policy that will just keep on retrying sending the current batch of data 
+Let's define a retry policy that will just keep on retrying to send the current batch of data 
 at regular intervals:
 
 ```java
@@ -430,13 +430,13 @@ public void open(Configuration parameters) {
 ```
 
 Now we wrap our call to `batchWrite(bufferedPoints)` with a `Failsafe.with(retryPolicy)` call.
-It will handle `IOException`s and errors returned by InfluxDB and retry infinitely.
+It will handle `IOException`s and errors returned by InfluxDB by retrying infinitely.
 
 ```java
 private synchronized void flushPoints()  {
     if (bufferedPoints.size() > 0) {
         retrying.getAndSet(0);
-        Failsafe.with(retryPolicy).get(batchWrite(bufferedPoints)); // blocks until success
+        Failsafe.with(retryPolicy).get(batchWrite(bufferedPoints)); 
         if (retrying.get() > 1) {
             LOG.info("Batch successfully recovered");
         }
@@ -445,13 +445,14 @@ private synchronized void flushPoints()  {
 }
 ```
 
-Last but not least, let's modify `batchWrite(...)` so that it can be used from `Failsafe`.
+Last but not least, let's modify `batchWrite(...)` so that it can be used by `Failsafe` functions.
 Let's also keep track of the number of retries.
 
 ```java
 private CheckedSupplier<Response<ResponseBody>> batchWrite(Iterable<Point> points) {
     // Wraps the call to influx.writePoints(...) in a CheckedSupplier for Failsafe
     return () -> {
+        // Keep track of the number of retries
         long retryNb = retrying.getAndIncrement();
         if (retryNb > 0) {
             LOG.warn("Retrying batch (" + retryNb + ")");
@@ -481,11 +482,11 @@ Let's summarize all the features we implemented:
 - Custom `InfluxBatchService` with configurable flushing of `batchSize` / `batchFreqMs`
 - Errors handling and retries with `Failsafe`
 
-Our shinny features look good and all, now ideally we'd like to verify them with some unit tests.
+Our features look good and all, now we'd like to verify them with some unit tests.
 At least let's check that our retry mechanism is working well.
 
 For that we'll used a library called `TcpCrusher` that can simulate a network failure.
-Let's modify our tests setup and proxy connections to our local InfluxDB through a `TcpCrusher` so that
+Let's modify our tests setup so as to proxy connections to our local InfluxDB through a `TcpCrusher` so that
 we can stop and restart TCP traffic at will.
 
 ```java
@@ -503,7 +504,7 @@ public static void setup() throws Exception {
 }
 ```
 
-Our new resiliency tests looks like that:
+Our new resiliency test looks like that:
 
 ```java
 @Test
@@ -549,13 +550,13 @@ public void testResilience() throws Exception {
 }
 ```
 
-Again assuming that you have `docker-compose` running, run this test with:
+Again assuming that you have `docker-compose` running, you can run this test with:
 
 ```sh
 mvn clean test -Dtest=InfluxSinkV3Test
 ```
 
-The test should pass and we can see in the output that it has been retrying many times before successfully recovering the current batch:
+The test should pass and we can see in the output that it has been retrying many times before successfully sending the current batch:
 
 ```
 [INFO] Running io.streamroot.InfluxSinkV3Test
@@ -625,10 +626,10 @@ private InfluxSinkV4(Builder b) {
 }
 ```
 
-Let's see it in action with a complete job that will:
-- Read data from a local socket and keep just integers
+Let's see it in action with a complete Flink job that will:
+- Read and parse integer data points from a network socket
 - Sum data over 10-second windows
-- Send the result to a local InfluxDB (running in docker)
+- Send the results to a local InfluxDB (running in docker)
 
 Complete instructions to run this job can be found on Github.
 
