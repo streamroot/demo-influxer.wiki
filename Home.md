@@ -1,14 +1,23 @@
 # Introduction
 
-About Streamroot.
+Our Distributed Network Architecture solution is a wild beast and we want to keep an eye on it.
+In order to gauge its performance and make sure everything is alright, we're constantly collecting
+and processing feedback events with our data pipeline.
 
-Problem at hand / Data pipeline WHY
+The big picture is that we send feedback metrics as json payloads to a Kafka broker from where various
+consumers will process those metrics for different purposes.
+For instances in a previous series `part-1-2` we discussed some analytics and AB testing applications.
 
-Raw data -> group by something (stream, isp, ...) -> aggregate over 5-minute windows
+One of our critical consumers is responsible for feeding our customer-facing time series database InfluxDB.
+This database is accessed by our dashboard that will display various efficiency and QoS data for various streams, 
+platforms, ISP, etc. In this post I'd like to focus on this critical consumer whose job is to pre-aggregate
+time series data (hence its name, the aggregator) so that InfluxDB isn't overloaded and can respond smoothly.
 
-# Solution with Flink
-
-Data pipeline HOW.
+This aggregator is actually a Flink job that:
+- Reads data from Kafka
+- Group data by some key of interest (for instance a stream id)
+- Aggregates metrics for each key (for instance counting unique users on a given stream)
+- And do all that on time windows of 5 minutes
 
 Detail Flink mechanisms for resilient sinks.
 
