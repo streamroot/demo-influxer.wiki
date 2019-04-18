@@ -579,9 +579,8 @@ The test should pass and we can see in the output that it has been retrying many
 
 ## Improving usability with a builder - InfluxSinkV4
 
-We ended up with a lot of parameter fo our `InfluxSink` which make it a bit cumbersome to use.
+We ended up with a lot of parameters for our `InfluxSink` which make it a bit cumbersome to use.
 A simple solution for that is to use a builder to setup all parameters in a clean and fluent fashion.
-Let's see it in action:
 
 ```java
 public static class Builder implements Serializable {
@@ -601,7 +600,7 @@ public static class Builder implements Serializable {
         return this;
     }
 
-    // Similar methods returning this and setting some field
+    // Similar methods setting some field and returning this
 
     public InfluxSinkV4 build() {
         return new InfluxSinkV4(this);
@@ -626,4 +625,41 @@ private InfluxSinkV4(Builder b) {
 }
 ```
 
-Explain the demo job
+Let's see it in action with a complete job that will:
+- Read data from a local socket and keep just integers
+- Sum data over 10-second windows
+- Send the result to a local InfluxDB (running in docker)
+
+Complete instructions to run this job can be found on Github.
+
+```java
+final StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
+
+env.socketTextStream("netcat", Integer.parseInt(args[0]))
+    .map(Ints::tryParse)
+    .filter(Objects::nonNull)
+    .timeWindowAll(Time.seconds(10))
+    .reduce((d1, d2) -> d1 + d2,
+            (AllWindowFunction<Integer, Tuple2<Long, Integer>, TimeWindow>)
+            (window, res, out) -> out.collect(
+                    Tuple2.of(window.getEnd(), res.iterator().next())))
+    .filter(Objects::nonNull)
+    .map(d -> Point.measurement("records")
+            .time(d.f0, TimeUnit.MILLISECONDS) // d.f0 = window.getEnd()
+            .addField("sum", d.f1)             // d.f1 = sum(data) within 10 sec
+            .tag("window", "10-sec")
+            .build())
+    .addSink(InfluxSinkV4.builder()
+            .descriptorId("influx-sink")
+            .connUrl("http://influxdb:8086")
+            .user("root")
+            .password("root")
+            .database("data")
+            .batchSize(100)      // batch send every 100 points
+            .batchFreqMs(1000)   // or when 1 second has elapsed
+            .retryFreqMs(5000)
+            .build())
+    .setParallelism(1);
+```
+
+
