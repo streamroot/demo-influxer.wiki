@@ -13,11 +13,17 @@ This database is accessed by our dashboard that will display various efficiency 
 platforms, ISP, etc. In this post I'd like to focus on this critical consumer whose job is to pre-aggregate
 time series data (hence its name, the aggregator) so that InfluxDB isn't overloaded and can respond smoothly.
 
-This aggregator is actually a Flink job that:
+This aggregator is actually a Flink job whose steps are:
 - Reads data from Kafka
 - Group data by some key of interest (for instance a stream id)
 - Aggregates metrics for each key (for instance counting unique users on a given stream)
-- And do all that on time windows of 5 minutes
+- Does all that on time windows of 5 minutes
+- Send the results to InfluxDB
+
+Flink has really good built-in windowing and aggregation support so most steps weren't too difficult to implement.
+However the last step, that is sending results to InfluxDB, was tricky to get right as many things can go wrong.
+For instance InfluxDB can be down, a Flink machine can fail, etc. And since the resulting data will be exposed
+to our customer we want to have strong guarantees such as exactly-once processing and no data loss.
 
 Detail Flink mechanisms for resilient sinks.
 
