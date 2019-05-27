@@ -26,15 +26,15 @@ For instance InfluxDB can be down, a Flink machine can fail, etc. And since the 
 to our customer we want to have strong guarantees such as exactly-once processing and no data loss.
 
 To ensure that stateful computations are resilient, Flink provides a checkpoint based mechanism.
-The idea is that at regular interval it will snapshot the states of the stateful components of a job
-and save it to an external bakckend (for instance in files on a distributed storage such as HDFS).
-As an end user what we have to do is essentially implementing some interfaces for our custom components and
+The idea is that at regular intervals it will snapshot the states of the stateful components of a given job
+and save it to an external backbend (for instance files on a distributed storage such as HDFS).
+As an end user, what we have to do is essentially implementing some interfaces for our custom components and
 Flink will do the rest!
 
 In this post we'll implement a fully resilient InfluxDB sink (the Flink's abstraction for outputting data),
 we'll start with a naive implementation and improve it gradually.
 All the code is available on [Github](https://github.com/streamroot/demo-influxer/) and the tests can
-be run locally through a `docker-compose` setup that is also provided (spins up local Flink and InfluxDB).
+be run locally through a `docker-compose` setup that is also provided (it will spin up Flink and InfluxDB).
 
 ## Basic implementation - InfluxSinkV1
 
@@ -687,10 +687,10 @@ env.socketTextStream("netcat", Integer.parseInt(args[0]))
 
 # Conclusion
 
-It's been a long way from the naive `InfluxSinkV1` to the fully resilient `InfluxSinkV4` but it was worth it!
-We've addressed efficiency issues and stateful computations pitfalls:
+It's been quite a journey from the naive `InfluxSinkV1` to the fully resilient `InfluxSinkV4` but it was worth it!
+We've addressed efficiency issues and stateful computations pitfalls when working with Flink and InfluxDB:
 - Batch write data points to InfluxDB
 - Regularly backup buffered points with Flink's checkpoints
 - Handle errors with a fine-tuned retry policy
 
-These mechanims and the resulting exactly-once processing guarantee have helped us building reliable and scalable data pipelines.
+These mechanisms and the resulting exactly-once processing guarantees have helped us building reliable and scalable data pipelines. I hope the local demo application higlighted it.
