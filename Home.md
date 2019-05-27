@@ -14,10 +14,10 @@ platforms, ISP, etc. In this post I'd like to focus on this critical consumer wh
 time series data (hence its name, the aggregator) so that InfluxDB isn't overloaded and can respond smoothly.
 
 This aggregator is actually a Flink job whose steps are:
-- Reads data from Kafka
+- Read data from Kafka
 - Group data by some key of interest (for instance a stream id)
-- Aggregates metrics for each key (for instance counting unique users on a given stream)
-- Does all that on time windows of 5 minutes
+- Aggregate metrics for each key (for instance counting unique users on a given stream)
+- Do all that on time windows of 5 minutes
 - Send the results to InfluxDB
 
 Flink has really good built-in windowing and aggregation support so most steps weren't too difficult to implement.
@@ -25,9 +25,16 @@ However the last step, that is sending results to InfluxDB, was tricky to get ri
 For instance InfluxDB can be down, a Flink machine can fail, etc. And since the resulting data will be exposed
 to our customer we want to have strong guarantees such as exactly-once processing and no data loss.
 
-Detail Flink mechanisms for resilient sinks.
+To ensure that stateful computations are resilient, Flink provides a checkpoint based mechanism.
+The idea is that at regular interval it will snapshot the states of the stateful components of a job
+and save it to an external bakckend (for instance in files on a distributed storage such as HDFS).
+As an end user what we have to do is essentially implementing some interfaces for our custom components and
+Flink will do the rest!
 
-Detail code organisation (available on github, maven deps, testable with local docker compose).
+In this post we'll implement a fully resilient InfluxDB sink (the Flink's abstraction for outputting data),
+we'll start with a naive implementation and improve it gradually.
+All the code is available on [Github](https://github.com/streamroot/demo-influxer/) and the tests can
+be run locally through a `docker-compose` setup that is also provided (spins up local Flink and InfluxDB).
 
 ## Basic implementation - InfluxSinkV1
 
@@ -111,7 +118,7 @@ public void testWritingData() {
 }
 ```
 
-Assuming that you have `docker-compose` running, as mentioned in the introduction, run this test with:
+Assuming that you have `docker-compose` running, as mentioned in the introduction, you can run this test with:
 
 ```
 mvn clean test -Dtest=InfluxSinkV1Test
@@ -132,7 +139,7 @@ mvn clean test -Dtest=InfluxSinkV1Test
 [INFO] ------------------------------------------------------------------------
 ```
 
-Everything looks good! However there's an issue, writing data points one by one, everytime that `invoke(...)`
+Everything looks good! However there's an issue, writing data points one by one, every time that `invoke(...)`
 is called, is quite inefficient for InfluxDB so let's see what we can do about that.
 
 ## Adding batching support - InfluxSinkV2
@@ -487,7 +494,7 @@ private CheckedSupplier<Response<ResponseBody>> batchWrite(Iterable<Point> point
 }
 ```
 
-And at last we're all done! For completeness sake here is final version of `InfluxSinkV3`.
+And at last we're all done! For completeness sake [here](https://github.com/streamroot/demo-influxer/blob/master/src/main/java/io/streamroot/InfluxSinkV3.java) is the final version of `InfluxSinkV3`.
 
 ### Testing resiliency
 
@@ -646,7 +653,7 @@ Let's see it in action with a complete Flink job that will:
 - Sum data over 10-second windows
 - Send the results to a local InfluxDB (running in docker)
 
-Complete instructions to run this job can be found on Github.
+Complete instructions to run this job can be found on [Github](https://github.com/streamroot/demo-influxer/blob/master/README.md).
 
 ```java
 final StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
@@ -678,4 +685,5 @@ env.socketTextStream("netcat", Integer.parseInt(args[0]))
     .setParallelism(1);
 ```
 
+# Conclusion
 
