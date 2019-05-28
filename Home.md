@@ -660,7 +660,7 @@ env.socketTextStream("netcat", Integer.parseInt(args[0]))
 It's been quite a journey from the naive `InfluxSinkV1` to the fully resilient `InfluxSinkV4` but it was worth it!
 We've addressed efficiency issues and stateful computation pitfalls when working with Flink and InfluxDB:
 - Batch write data points to InfluxDB
-- Regularly backu p buffered points with Flink's checkpoints
+- Regularly back up buffered points with Flink's checkpoints
 - Handle errors with a fine-tuned retry policy
 
 These mechanisms and the resulting exactly-once processing guarantees have helped us build reliable and scalable data pipelines. I hope the local demo application highlighted it.
