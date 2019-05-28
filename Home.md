@@ -9,7 +9,7 @@ consumers will process those metrics for different purposes.
 For instances in a previous series `part-1-2` we discussed some analytics and AB testing applications.
 
 One of our critical consumers is responsible for feeding our customer-facing time series database InfluxDB.
-This database is accessed by our customer dashboard, which displays a variety of peer-to-peer delivery and quality of service data for the broadcasters streams, platforms, ISPs, etc. In this post I'd like to focus on this critical consumer whose job is to pre-aggregate time series data (hence its name, the aggregator) so that InfluxDB isn't overloaded and can respond smoothly.
+This database is accessed by our customer dashboard, which displays a variety of peer-to-peer delivery and quality of service data for the broadcaster's streams, platforms, ISPs, etc. In this post I'd like to focus on this critical consumer whose job is to pre-aggregate time series data (hence its name, the aggregator) so that InfluxDB isn't overloaded and can respond smoothly.
 
 This aggregator is actually a Flink job that:
 - Reads data from Kafka
