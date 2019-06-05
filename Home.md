@@ -15,7 +15,7 @@ This aggregator is actually a Flink job that:
 
 Flink has really good built-in windowing and aggregation support so most steps weren't too difficult to implement. However, the last step - that is, sending results to InfluxDB - was tricky to get right as many things can go wrong. For instance, InfluxDB can be down, a Flink machine can fail, etc. And since the resulting data will be exposed to our customers we needed to have strong guarantees such as exactly-once processing and no data loss.
 
-To ensure that stateful computations are resilient, Flink provides a checkpoint based-mechanism. At regular intervals, it snapshots the states of the stateful components of a given job and saves it to an external backbend (for instance files on a distributed storage such as HDFS). As an end user, what we have to do is essentially implement interfaces for our custom components and Flink will do the rest!
+To ensure that stateful computations are resilient, Flink provides a checkpoint based-mechanism. At regular intervals, it snapshots the states of the stateful components of a given job and saves it to an external backend (for instance files on a distributed storage such as HDFS). As an end user, what we have to do is essentially implement interfaces for our custom components and Flink will do the rest!
 
 In this post we'll implement a fully resilient InfluxDB sink (Flink's abstraction for outputting data); we'll start with a bare-bones implementation and improve it gradually. All of the code is available on [Github](https://github.com/streamroot/demo-influxer/) and the tests can be run locally through a docker-compose setup that is also provided (it will spin up Flink and InfluxDB).
 
@@ -384,7 +384,7 @@ we're not doing much when an exception occurs... This brings us to our last feat
 
 ### Retry in case of failure
 
-The last piece of this `InfluxSinkV3` is the retry mechanism that will make use of the `Failsafe` library. What we want is to stop processing when an InfluxDB related error occurs, and have a retry policy to help recover
+The last piece of this `InfluxSinkV3` is the retry mechanism that will make use of the [`Failsafe`](https://github.com/jhalterman/failsafe) library. What we want is to stop processing when an InfluxDB related error occurs, and have a retry policy to help recover
 the situation.
 
 Let's define a retry policy that will just keep on retrying to send the current batch of data at regular intervals:
@@ -474,7 +474,7 @@ Let's summarize all the features we implemented:
 
 Our features look good; now we'd like to verify them with some unit tests. Let's at least check that our retry mechanism is working well.
 
-For that we'll use a library called `TcpCrusher` that can simulate a network failure. Let's modify our test setup so as to proxy connections to our local InfluxDB through a `TcpCrusher` so that we can stop and restart TCP traffic at will.
+For that we'll use a library called [`NetCrusher`](https://github.com/NetCrusherOrg/netcrusher-java) that can simulate a network failure. Let's modify our test setup so as to proxy connections to our local InfluxDB through a `TcpCrusher` so that we can stop and restart TCP traffic at will.
 
 ```java
 @BeforeClass
