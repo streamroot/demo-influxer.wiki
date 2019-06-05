@@ -1,15 +1,10 @@
 # Introduction
 
-Our Distributed Network Architecture solution is a wild beast and we want to keep an eye on it.
-In order to gauge its performance and make sure everything is working properly, we're constantly collecting
-and processing feedback events with our data pipeline.
+We have talked a lot about data on the Streamroot tech blog, and for good reason. Powering millions of video sessions online every day, we have a lot of material to work with. Delivering video content - especially with hybrid CDN and peer-to-peer systems - is a highly complex undertaking that requires us to continuously collect and process feedback events  to gauge its performance and make sure everything is working properly.
 
-The big picture is that we send feedback metrics as json payloads to a Kafka broker from where various
-consumers will process those metrics for different purposes.
-For instances in a previous series `part-1-2` we discussed some analytics and AB testing applications.
+As we discussed in previous posts, Streamroot uses its data pipeline to [AB test new features](https://medium.com/streamroot-developers-blog/how-to-be-data-driven-when-you-arent-netflix-or-even-if-you-are-part-2-ab-testing-e57ecc46102d), to understand [the effects of external factors on our delivery solution](https://medium.com/streamroot-developers-blog/streamroot-data-science-series-1-per-browser-qos-analysis-f66b7e9578b1), and to improve the overall quality of our products. It is also used to expose certain traffic data to our customers via our graphic user interface, which is what I’d like to talk about today.
 
-One of our critical consumers is responsible for feeding our customer-facing time series database InfluxDB.
-This database is accessed by our customer dashboard, which displays a variety of peer-to-peer delivery and quality of service data for the broadcaster's streams, platforms, ISPs, etc. In this post I'd like to focus on this critical consumer whose job is to pre-aggregate time series data (hence its name, the aggregator) so that InfluxDB isn't overloaded and can respond smoothly.
+Put simply, we send feedback metrics as json payloads to a Kafka broker from where various consumers process those metrics for different purposes. One of our critical consumers is responsible for feeding our customer-facing time series database InfluxDB. This database is accessed by our customer dashboard, which displays a variety of peer-to-peer delivery and quality of service data for the broadcaster’s streams, platforms, ISPs, etc. In this post I'd like to focus on this critical consumer whose job is to pre-aggregate time series data (hence its name, the aggregator) so that InfluxDB isn't overloaded and can respond smoothly.
 
 This aggregator is actually a Flink job that:
 - Reads data from Kafka
@@ -20,10 +15,9 @@ This aggregator is actually a Flink job that:
 
 Flink has really good built-in windowing and aggregation support so most steps weren't too difficult to implement. However, the last step - that is, sending results to InfluxDB - was tricky to get right as many things can go wrong. For instance, InfluxDB can be down, a Flink machine can fail, etc. And since the resulting data will be exposed to our customers we needed to have strong guarantees such as exactly-once processing and no data loss.
 
-To ensure that stateful computations are resilient, Flink provides a checkpoint based-mechanism.
-At regular intervals, it snapshots the states of the stateful components of a given job and saves it to an external backbend (for instance files on a distributed storage such as HDFS). As an end user, what we have to do is essentially implement interfaces for our custom components and Flink will do the rest!
+To ensure that stateful computations are resilient, Flink provides a checkpoint based-mechanism. At regular intervals, it snapshots the states of the stateful components of a given job and saves it to an external backbend (for instance files on a distributed storage such as HDFS). As an end user, what we have to do is essentially implement interfaces for our custom components and Flink will do the rest!
 
-In this post we'll implement a fully resilient InfluxDB sink (Flink's abstraction for outputting data); we'll start with a bare-bones implementation and improve it gradually. All of the code is available on [Github](https://github.com/streamroot/demo-influxer/) and the tests can be run locally through a `docker-compose` setup that is also provided (it will spin up Flink and InfluxDB).
+In this post we'll implement a fully resilient InfluxDB sink (Flink's abstraction for outputting data); we'll start with a bare-bones implementation and improve it gradually. All of the code is available on [Github](https://github.com/streamroot/demo-influxer/) and the tests can be run locally through a docker-compose setup that is also provided (it will spin up Flink and InfluxDB).
 
 ## Basic implementation - InfluxSinkV1
 
@@ -657,10 +651,10 @@ env.socketTextStream("netcat", Integer.parseInt(args[0]))
 
 # Conclusion
 
-It's been quite a journey from the naive `InfluxSinkV1` to the fully resilient `InfluxSinkV4` but it was worth it!
-We've addressed efficiency issues and stateful computation pitfalls when working with Flink and InfluxDB:
+It's been quite a journey from the naive InfluxSinkV1 to the fully resilient InfluxSinkV4 but it was worth it! We've addressed efficiency issues and stateful computation pitfalls when working with Flink and InfluxDB:
+
 - Batch write data points to InfluxDB
 - Regularly back up buffered points with Flink's checkpoints
 - Handle errors with a fine-tuned retry policy
 
-These mechanisms and the resulting exactly-once processing guarantees have helped us build reliable and scalable data pipelines. I hope the local demo application highlighted it.
+These mechanisms and the resulting exactly-once processing guarantees have helped us build reliable and scalable data pipelines that give our customers valuable insights about their video traffic. I hope the local demo application highlighted it and that you can use this as a basis for your own Flink applications. Stay tuned for more insights on how we fine tune our data pipeline, and if you are interested in working on these types of challenges, drop us a line at `jobs@streamroot.io`.
